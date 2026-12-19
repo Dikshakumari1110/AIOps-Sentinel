@@ -1,0 +1,12 @@
+# Store text files with LF line endings (Linux style) so scripts work in containers
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary files: never change them
+*.png binary
+*.jpg binary
+*.gif binary

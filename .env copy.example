@@ -1,0 +1,10 @@
+# Copy this file to .env and put real values there.
+# .env is in .gitignore, so it never reaches GitHub.
+
+# PostgreSQL
+POSTGRES_USER=sentinel
+POSTGRES_PASSWORD=change_me
+POSTGRES_DB=sentinel
+
+# LLM API key (needed from Phase 8)
+LLM_API_KEY=
