@@ -1,21 +1,34 @@
 import time
 import uuid
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from common.logging_setup import get_logger
+from orders.db import get_conn, init_db
 
 logger = get_logger("orders")
-app = FastAPI(title="Orders service")
 
-# Orders are kept in memory for now. We move them to PostgreSQL in the next step.
-ORDERS: dict[str, dict] = {}
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Runs once when the service starts.
+    init_db()
+    logger.info("database ready")
+    yield
+
+
+app = FastAPI(title="Orders service", lifespan=lifespan)
 
 
 class OrderIn(BaseModel):
     item: str
     quantity: int = Field(gt=0)
+
+
+def ms_since(start: float) -> float:
+    return round((time.perf_counter() - start) * 1000, 2)
 
 
 @app.middleware("http")
@@ -31,11 +44,11 @@ async def log_every_request(request: Request, call_next):
         response = await call_next(request)
     except Exception:
         fields["status"] = 500
-        fields["duration_ms"] = round((time.perf_counter() - start) * 1000, 2)
+        fields["duration_ms"] = ms_since(start)
         logger.exception("request failed", extra={"fields": fields})
         raise
     fields["status"] = response.status_code
-    fields["duration_ms"] = round((time.perf_counter() - start) * 1000, 2)
+    fields["duration_ms"] = ms_since(start)
     logger.info("request finished", extra={"fields": fields})
     response.headers["x-request-id"] = request_id
     return response
@@ -48,24 +61,39 @@ def health():
 
 @app.post("/orders", status_code=201)
 def create_order(order: OrderIn):
-    order_id = str(uuid.uuid4())
-    ORDERS[order_id] = {
-        "id": order_id,
-        "item": order.item,
-        "quantity": order.quantity,
-        "status": "created",
-    }
+    order_id = uuid.uuid4()
+    start = time.perf_counter()
+    with get_conn() as conn:
+        row = conn.execute(
+            "INSERT INTO orders (id, item, quantity, status) "
+            "VALUES (%s, %s, %s, 'created') "
+            "RETURNING id, item, quantity, status",
+            (order_id, order.item, order.quantity),
+        ).fetchone()
     logger.info(
         "order created",
-        extra={"fields": {"order_id": order_id, "item": order.item, "quantity": order.quantity}},
+        extra={"fields": {
+            "order_id": str(order_id),
+            "item": order.item,
+            "quantity": order.quantity,
+            "db_ms": ms_since(start),
+        }},
     )
-    return ORDERS[order_id]
+    return row
 
 
 @app.get("/orders/{order_id}")
-def get_order(order_id: str):
-    order = ORDERS.get(order_id)
-    if order is None:
-        logger.warning("order not found", extra={"fields": {"order_id": order_id}})
+def get_order(order_id: uuid.UUID):
+    start = time.perf_counter()
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT id, item, quantity, status FROM orders WHERE id = %s",
+            (order_id,),
+        ).fetchone()
+    if row is None:
+        logger.warning(
+            "order not found",
+            extra={"fields": {"order_id": str(order_id), "db_ms": ms_since(start)}},
+        )
         raise HTTPException(status_code=404, detail="order not found")
-    return order
+    return row
