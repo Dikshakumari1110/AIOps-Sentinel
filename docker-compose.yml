@@ -19,5 +19,27 @@ services:
       retries: 10
     restart: unless-stopped
 
+  orders:
+    build:
+      context: ./services
+      dockerfile: orders/Dockerfile
+    container_name: sentinel-orders
+    environment:
+      SERVICE_NAME: orders
+    ports:
+      - "8001:8000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
 volumes:
   postgres_data:
